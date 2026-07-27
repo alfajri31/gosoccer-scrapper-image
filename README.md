@@ -74,6 +74,31 @@ PUPPETEER_HEADLESS=true
 npm run dev
 ```
 
+Memilih satu dokumen untuk sinkronisasi gambar:
+
+```bash
+npm run dev -- --sync=player
+npm run dev -- --sync player
+npm run dev -- --player
+```
+
+Target yang tersedia:
+
+```text
+country
+league
+cup
+team
+player
+coach
+stadium
+referee
+```
+
+Nama plural juga diterima, misalnya `--sync=players`. Pemilih target sudah
+aktif, tetapi implementasi scraping dan penyimpanan gambar masih berupa
+placeholder kosong.
+
 Health check tersedia melalui:
 
 ```text
@@ -90,7 +115,7 @@ Response:
 
 ## Menambahkan Sync
 
-Implementasi sinkronisasi gambar nantinya diletakkan di:
+Implementasi sinkronisasi gambar nantinya dilengkapi di:
 
 ```text
 src/services/image-sync.service.ts
