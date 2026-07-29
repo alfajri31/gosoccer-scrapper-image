@@ -1,8 +1,8 @@
 # Soccer Scrapper Image
 
 Service Node.js dan TypeScript untuk sinkronisasi gambar data sepak bola.
-Project ini menggunakan spesifikasi dasar yang sama dengan `soccer-scrapper`,
-tetapi implementasi service sync sengaja masih dikosongkan.
+Project ini menggunakan dokumen yang sudah dibuat oleh `soccer-scrapper`,
+mengambil gambar dari setiap `sourceUrl`, lalu memperbarui MongoDB.
 
 ## Teknologi
 
@@ -32,24 +32,27 @@ soccer-scrapper-image/
 └── tsconfig.json
 ```
 
-Seluruh interface dan model dari project utama tersedia sebagai dasar relasi
-data. `image-sync.service.ts` masih berupa module kosong:
-
-```ts
-export {};
-```
-
-Server hanya melakukan:
+Flow aplikasi:
 
 ```text
 Membaca environment variable
               ↓
 Menghubungkan MongoDB
               ↓
+Membuka Chromium
+              ↓
+Mengambil gambar dari sourceUrl
+              ↓
+Memperbarui imageUrl dan mobileImageUrl
+              ↓
+Menutup Chromium
+              ↓
 Menjalankan Express
 ```
 
-Tidak ada proses scraping atau sinkronisasi yang berjalan otomatis.
+Jika gambar tidak tersedia, kedua field gambar disimpan sebagai `null`.
+`flagUrl` pada Country serta `logoUrl` pada League dan Team juga diperbarui.
+File gambar tidak diunduh dan URL yang sama digunakan untuk desktop dan mobile.
 
 ## Instalasi
 
@@ -74,6 +77,8 @@ PUPPETEER_HEADLESS=true
 npm run dev
 ```
 
+Tanpa flag, seluruh target disinkronkan secara berurutan.
+
 Memilih satu dokumen untuk sinkronisasi gambar:
 
 ```bash
@@ -95,9 +100,44 @@ stadium
 referee
 ```
 
-Nama plural juga diterima, misalnya `--sync=players`. Pemilih target sudah
-aktif, tetapi implementasi scraping dan penyimpanan gambar masih berupa
-placeholder kosong.
+Nama plural juga diterima, misalnya `--sync=players`.
+
+Setiap collection mempunyai method sync sendiri:
+
+```text
+countries → syncCountryImage
+leagues   → syncLeagueImage
+cups      → syncCupImage
+teams     → syncTeamImage
+players   → syncPlayerImage
+coaches   → syncCoachImage
+stadiums  → syncStadiumImage
+referees  → syncRefereeImage
+```
+
+Seluruh method menggunakan helper scraping internal yang sama agar aturan
+pemilihan dan penyimpanan gambar tetap konsisten.
+
+Log setiap dokumen:
+
+```text
+[image-sync] teams/Manchester City: image saved
+[image-sync] teams: found=20, saved=18, missing=1, failed=1
+```
+
+Chromium ditutup setelah sinkronisasi selesai. `Ctrl+C` dan `SIGTERM` juga
+menutup browser aktif sebelum proses berhenti.
+
+## Debugging Cursor atau VS Code
+
+Buka panel **Run and Debug**, lalu pilih:
+
+- `Debug Scrapper Image` untuk menyinkronkan semua collection.
+- `Debug Scrapper Image (Select Target)` untuk memilih satu collection melalui
+  dropdown.
+
+Breakpoint dapat dipasang langsung pada file TypeScript, termasuk pada method
+seperti `syncPlayerImage()` atau `syncLeagueImage()`.
 
 Health check tersedia melalui:
 
@@ -111,14 +151,6 @@ Response:
 {
   "status": "ok"
 }
-```
-
-## Menambahkan Sync
-
-Implementasi sinkronisasi gambar nantinya dilengkapi di:
-
-```text
-src/services/image-sync.service.ts
 ```
 
 Controller dan route dapat diaktifkan setelah kontrak service sync selesai
