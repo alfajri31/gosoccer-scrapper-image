@@ -56,9 +56,20 @@ export interface ImageSyncResult {
   target: ImageSyncTarget;
   found: number;
   saved: number;
+  defaulted: number;
   missing: number;
   failed: number;
 }
+
+interface ImageSourceDocument {
+  name: string;
+  sourceUrl?: string;
+}
+
+type ImageResolver = (
+  page: Page,
+  document: ImageSourceDocument,
+) => Promise<string | null>;
 
 async function shutdown(signal: 'SIGINT' | 'SIGTERM'): Promise<void> {
   if (isShuttingDown) {
@@ -168,19 +179,78 @@ async function scrapeImageUrl(
   });
 }
 
+async function scrapePlayerPortraitUrl(
+  page: Page,
+  playerName: string,
+): Promise<string | null> {
+  const categoryName = `Portrait photographs of ${playerName}`;
+  const categoryUrl = `https://commons.wikimedia.org/wiki/Category:${encodeURIComponent(
+    categoryName.replace(/\s+/g, '_'),
+  )}`;
+
+  await page.goto(categoryUrl, {
+    waitUntil: 'domcontentloaded',
+    timeout: 30000,
+  });
+
+  const fileName = await page.evaluate(() => {
+    const links = Array.from(
+      document.querySelectorAll<HTMLAnchorElement>(
+        'a.mw-file-description[href*="/wiki/File:"], ' +
+          '.mw-category-group a[href*="/wiki/File:"]',
+      ),
+    );
+    const files = links
+      .map((link) => {
+        const path = decodeURIComponent(new URL(link.href).pathname);
+        const name = path.split('/wiki/File:')[1];
+        return name?.replace(/_/g, ' ');
+      })
+      .filter((name): name is string => Boolean(name));
+    const scored = files.map((name, index) => ({
+      name,
+      index,
+      score:
+        (/\bcropped\b/i.test(name) ? 4 : 0) +
+        (/\bportrait\b/i.test(name) ? 3 : 0) +
+        (/\bheadshot\b/i.test(name) ? 2 : 0),
+    }));
+
+    scored.sort((left, right) => right.score - left.score || left.index - right.index);
+    return scored[0]?.name ?? null;
+  });
+
+  if (!fileName) {
+    return null;
+  }
+
+  return `https://commons.wikimedia.org/wiki/Special:Redirect/file/${encodeURIComponent(
+    fileName,
+  )}?width=500`;
+}
+
 async function syncDocumentImages(
   page: Page,
   target: ImageSyncTarget,
   startRow = 0,
+  imageResolver: ImageResolver = (browserPage, document) =>
+    document.sourceUrl
+      ? scrapeImageUrl(browserPage, document.sourceUrl)
+      : Promise.resolve(null),
+  fallbackImageUrl?: string,
 ): Promise<ImageSyncResult> {
   const collection = mongoose.connection.collection(target);
+  const filter =
+    target === 'players'
+      ? {}
+      : {
+          sourceUrl: {
+            $type: 'string',
+            $ne: '',
+          },
+        };
   const documents = await collection
-    .find({
-      sourceUrl: {
-        $type: 'string',
-        $ne: '',
-      },
-    })
+    .find(filter)
     .project({
       _id: 1,
       name: 1,
@@ -192,6 +262,7 @@ async function syncDocumentImages(
     target,
     found: documents.length,
     saved: 0,
+    defaulted: 0,
     missing: 0,
     failed: 0,
   };
@@ -208,13 +279,12 @@ async function syncDocumentImages(
     const sourceUrl =
       typeof document.sourceUrl === 'string' ? document.sourceUrl : undefined;
 
-    if (!sourceUrl) {
-      result.missing += 1;
-      continue;
-    }
-
     try {
-      const imageUrl = await scrapeImageUrl(page, sourceUrl);
+      const scrapedImageUrl = await imageResolver(page, {
+        name,
+        sourceUrl,
+      });
+      const imageUrl = scrapedImageUrl ?? fallbackImageUrl ?? null;
       const additionalFields =
         target === 'countries'
           ? { flagUrl: imageUrl }
@@ -233,9 +303,12 @@ async function syncDocumentImages(
         },
       );
 
-      if (imageUrl) {
+      if (scrapedImageUrl) {
         result.saved += 1;
         console.log(`[image-sync] ${target}/${name}: image saved`);
+      } else if (fallbackImageUrl) {
+        result.defaulted += 1;
+        console.log(`[image-sync] ${target}/${name}: default image saved`);
       } else {
         result.missing += 1;
         console.log(`[image-sync] ${target}/${name}: image not available`);
@@ -252,7 +325,7 @@ async function syncDocumentImages(
   }
 
   console.log(
-    `[image-sync] ${target}: startRow=${startRow}, found=${result.found}, saved=${result.saved}, missing=${result.missing}, failed=${result.failed}`,
+    `[image-sync] ${target}: startRow=${startRow}, found=${result.found}, saved=${result.saved}, defaulted=${result.defaulted}, missing=${result.missing}, failed=${result.failed}`,
   );
 
   return result;
@@ -290,7 +363,18 @@ export function syncPlayerImage(
   page: Page,
   startRow = 0,
 ): Promise<ImageSyncResult> {
-  return syncDocumentImages(page, 'players', startRow);
+  const defaultImageUrl =
+    process.env.DEFAULT_PLAYER_IMAGE_URL ??
+    '/assets/default-player.png';
+
+  return syncDocumentImages(
+    page,
+    'players',
+    startRow,
+    (browserPage, document) =>
+      scrapePlayerPortraitUrl(browserPage, document.name),
+    defaultImageUrl,
+  );
 }
 
 export function syncCoachImage(

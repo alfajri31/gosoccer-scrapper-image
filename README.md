@@ -102,6 +102,34 @@ referee
 
 Nama plural juga diterima, misalnya `--sync=players`.
 
+### Portrait Player
+
+`syncPlayerImage()` mencari category Wikimedia Commons:
+
+```text
+Portrait photographs of {nama player}
+```
+
+File dengan nama `cropped`, `portrait`, atau `headshot` diprioritaskan. URL
+gambar disimpan melalui Wikimedia `Special:Redirect` dengan lebar 500 piksel.
+Gambar infobox biasa tidak digunakan untuk player agar foto seluruh badan atau
+foto pertandingan tidak dianggap portrait.
+
+Jika category portrait tidak tersedia, service menyimpan:
+
+```text
+/assets/default-player.png
+```
+
+Nilai tersebut dapat diganti untuk production:
+
+```dotenv
+DEFAULT_PLAYER_IMAGE_URL=/assets/default-player.png
+```
+
+Placeholder berada di `public/default-player.png`. Path relatif membuat
+frontend dapat menggunakan origin API yang sesuai untuk setiap environment.
+
 ### Checkpoint dan Restart
 
 Sebelum setiap dokumen diproses, service menulis `.sync-checkpoint.json`:
