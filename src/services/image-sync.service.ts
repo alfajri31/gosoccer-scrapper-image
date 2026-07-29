@@ -3,6 +3,12 @@ import type { Browser, Page } from 'puppeteer' with {
   'resolution-mode': 'import',
 };
 
+import {
+  clearSyncCheckpoint,
+  readSyncCheckpoint,
+  writeSyncCheckpoint,
+} from '../utils/sync-checkpoint';
+
 export type ImageSyncTarget =
   | 'countries'
   | 'leagues'
@@ -165,6 +171,7 @@ async function scrapeImageUrl(
 async function syncDocumentImages(
   page: Page,
   target: ImageSyncTarget,
+  startRow = 0,
 ): Promise<ImageSyncResult> {
   const collection = mongoose.connection.collection(target);
   const documents = await collection
@@ -179,6 +186,7 @@ async function syncDocumentImages(
       name: 1,
       sourceUrl: 1,
     })
+    .sort({ _id: 1 })
     .toArray();
   const result: ImageSyncResult = {
     target,
@@ -188,7 +196,13 @@ async function syncDocumentImages(
     failed: 0,
   };
 
-  for (const document of documents) {
+  for (let row = startRow; row < documents.length; row += 1) {
+    const document = documents[row];
+    await writeSyncCheckpoint({
+      collection: target,
+      row,
+    });
+
     const name =
       typeof document.name === 'string' ? document.name : String(document._id);
     const sourceUrl =
@@ -238,47 +252,71 @@ async function syncDocumentImages(
   }
 
   console.log(
-    `[image-sync] ${target}: found=${result.found}, saved=${result.saved}, missing=${result.missing}, failed=${result.failed}`,
+    `[image-sync] ${target}: startRow=${startRow}, found=${result.found}, saved=${result.saved}, missing=${result.missing}, failed=${result.failed}`,
   );
 
   return result;
 }
 
-export function syncCountryImage(page: Page): Promise<ImageSyncResult> {
-  return syncDocumentImages(page, 'countries');
+export function syncCountryImage(
+  page: Page,
+  startRow = 0,
+): Promise<ImageSyncResult> {
+  return syncDocumentImages(page, 'countries', startRow);
 }
 
-export function syncLeagueImage(page: Page): Promise<ImageSyncResult> {
-  return syncDocumentImages(page, 'leagues');
+export function syncLeagueImage(
+  page: Page,
+  startRow = 0,
+): Promise<ImageSyncResult> {
+  return syncDocumentImages(page, 'leagues', startRow);
 }
 
-export function syncCupImage(page: Page): Promise<ImageSyncResult> {
-  return syncDocumentImages(page, 'cups');
+export function syncCupImage(
+  page: Page,
+  startRow = 0,
+): Promise<ImageSyncResult> {
+  return syncDocumentImages(page, 'cups', startRow);
 }
 
-export function syncTeamImage(page: Page): Promise<ImageSyncResult> {
-  return syncDocumentImages(page, 'teams');
+export function syncTeamImage(
+  page: Page,
+  startRow = 0,
+): Promise<ImageSyncResult> {
+  return syncDocumentImages(page, 'teams', startRow);
 }
 
-export function syncPlayerImage(page: Page): Promise<ImageSyncResult> {
-  return syncDocumentImages(page, 'players');
+export function syncPlayerImage(
+  page: Page,
+  startRow = 0,
+): Promise<ImageSyncResult> {
+  return syncDocumentImages(page, 'players', startRow);
 }
 
-export function syncCoachImage(page: Page): Promise<ImageSyncResult> {
-  return syncDocumentImages(page, 'coaches');
+export function syncCoachImage(
+  page: Page,
+  startRow = 0,
+): Promise<ImageSyncResult> {
+  return syncDocumentImages(page, 'coaches', startRow);
 }
 
-export function syncStadiumImage(page: Page): Promise<ImageSyncResult> {
-  return syncDocumentImages(page, 'stadiums');
+export function syncStadiumImage(
+  page: Page,
+  startRow = 0,
+): Promise<ImageSyncResult> {
+  return syncDocumentImages(page, 'stadiums', startRow);
 }
 
-export function syncRefereeImage(page: Page): Promise<ImageSyncResult> {
-  return syncDocumentImages(page, 'referees');
+export function syncRefereeImage(
+  page: Page,
+  startRow = 0,
+): Promise<ImageSyncResult> {
+  return syncDocumentImages(page, 'referees', startRow);
 }
 
 const IMAGE_SYNC_HANDLERS: Record<
   ImageSyncTarget,
-  (page: Page) => Promise<ImageSyncResult>
+  (page: Page, startRow?: number) => Promise<ImageSyncResult>
 > = {
   countries: syncCountryImage,
   leagues: syncLeagueImage,
@@ -293,9 +331,22 @@ const IMAGE_SYNC_HANDLERS: Record<
 export async function runImageSync(
   requestedTarget?: string,
 ): Promise<void> {
-  const targets = requestedTarget
-    ? [resolveImageSyncTarget(requestedTarget)]
-    : [...IMAGE_SYNC_TARGETS];
+  const checkpoint = await readSyncCheckpoint();
+  const allTargets = [...IMAGE_SYNC_TARGETS];
+  const checkpointIndex = checkpoint
+    ? allTargets.indexOf(checkpoint.collection as ImageSyncTarget)
+    : -1;
+  const checkpointTarget =
+    checkpointIndex >= 0 ? allTargets[checkpointIndex] : undefined;
+  const requested = requestedTarget
+    ? resolveImageSyncTarget(requestedTarget)
+    : undefined;
+  const selectedTarget = requested
+    ? checkpointTarget ?? requested
+    : undefined;
+  const targets = selectedTarget
+    ? [selectedTarget]
+    : allTargets.slice(checkpointIndex >= 0 ? checkpointIndex : 0);
   const { default: puppeteer } = await import('puppeteer');
 
   try {
@@ -306,10 +357,34 @@ export async function runImageSync(
     await configurePage(page);
 
     console.log(`[image-sync] Targets: ${targets.join(', ')}`);
-
-    for (const target of targets) {
-      await IMAGE_SYNC_HANDLERS[target](page);
+    if (checkpoint) {
+      console.log(
+        `[checkpoint] Continue ${checkpoint.collection} from row ${checkpoint.row}`,
+      );
     }
+    if (requested && selectedTarget !== requested) {
+      console.log(
+        `[checkpoint] Target ${requested} deferred; resuming ${selectedTarget}`,
+      );
+    }
+
+    for (let index = 0; index < targets.length; index += 1) {
+      const target = targets[index];
+      const startRow =
+        checkpoint?.collection === target ? checkpoint.row : 0;
+      await IMAGE_SYNC_HANDLERS[target](page, startRow);
+
+      const nextTarget = targets[index + 1];
+      if (nextTarget) {
+        await writeSyncCheckpoint({
+          collection: nextTarget,
+          row: 0,
+        });
+      }
+    }
+
+    await clearSyncCheckpoint();
+    console.log('[checkpoint] Image sync completed; checkpoint cleared');
   } finally {
     if (activeBrowser?.connected) {
       await activeBrowser.close();

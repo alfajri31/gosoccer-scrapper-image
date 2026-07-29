@@ -102,6 +102,36 @@ referee
 
 Nama plural juga diterima, misalnya `--sync=players`.
 
+### Checkpoint dan Restart
+
+Sebelum setiap dokumen diproses, service menulis `.sync-checkpoint.json`:
+
+```json
+{
+  "collection": "players",
+  "row": 125
+}
+```
+
+Jika terminal atau Chromium berhenti, run berikutnya melanjutkan dari
+collection dan row tersebut. Query MongoDB diurutkan berdasarkan `_id` agar
+nomor row stabil. Row aktif diproses ulang supaya update yang belum selesai
+tidak terlewat.
+
+Mulai semua collection dari awal:
+
+```bash
+npm run dev -- --restart
+```
+
+Mulai player dari awal:
+
+```bash
+npm run dev -- --restart --player
+```
+
+Checkpoint otomatis dihapus setelah sinkronisasi selesai dan diabaikan Git.
+
 Setiap collection mempunyai method sync sendiri:
 
 ```text
